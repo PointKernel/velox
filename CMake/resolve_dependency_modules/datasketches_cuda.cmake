@@ -65,9 +65,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(datasketches_cpp)
 
-# The Theta headers also include cudax, which is in the CCCL sources fetched
-# for a cuDF built from source but not part of the cuDF build. Without those
-# sources, as with a system cuDF, cudax_DIR must name it.
+# The Theta headers also include cudax, which is not part of the cuDF build.
+# The CCCL sources keep it next to libcudacxx. An installed CCCL can come
+# without it, and then cudax_DIR must name it.
 find_package(
   cudax
   ${LIBCUDACXX_VERSION}
@@ -75,13 +75,13 @@ find_package(
   CONFIG
   QUIET
   NO_DEFAULT_PATH
-  HINTS "${CPM_PACKAGE_CCCL_SOURCE_DIR}/lib/cmake/cudax"
+  HINTS "${libcudacxx_DIR}/../cudax"
 )
 if(NOT cudax_FOUND)
   message(
     FATAL_ERROR
     "The Theta sketch of the cuDF backend needs cudax of the CCCL version cuDF uses (${LIBCUDACXX_VERSION}), "
-    "and no CCCL sources that provide it were fetched for cuDF. "
+    "and that CCCL comes without it. "
     "Set cudax_DIR to the lib/cmake/cudax directory of that CCCL version."
   )
 endif()
