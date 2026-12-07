@@ -3598,8 +3598,9 @@ TEST_F(ThetaSketchTest, matchesCpuSketch) {
 }
 
 // Above 4096 distinct values a sketch is in estimation mode, and the merge of
-// the sketches of two batches still gives the sketch of the CPU function. The
-// same holds at 4096 distinct values, the most of exact mode, and at 4097.
+// the sketches of two batches still gives the sketch of the CPU function. One
+// batch of 4096 distinct values, the most of exact mode, and one of 4097 give
+// it as well.
 TEST_F(ThetaSketchTest, estimationMode) {
   auto first = makeRowVector(
       {makeFlatVector<int64_t>(10'000, [](auto row) { return row; })});
