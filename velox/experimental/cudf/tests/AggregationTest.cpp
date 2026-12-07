@@ -3485,7 +3485,9 @@ class ThetaSketchTest : public AggregationTest {
 
 // Each supported input type gives the sketch of the CPU function at every step:
 // nulls and empty strings are not sketched, -0.0 is sketched as 0.0, every NaN
-// as one value, and a column without values gives an empty sketch. A low
+// as one value, and a column without values gives an empty sketch. The inputs
+// include a column of one distinct value, one whose strings are all empty, and
+// strings of 8 bytes and more. A low
 // LIBCUDF_LARGE_STRINGS_THRESHOLD makes cuDF use 64-bit string offsets for the
 // strings and the sketches a step receives.
 TEST_F(ThetaSketchTest, matchesCpuSketch) {
@@ -3518,6 +3520,17 @@ TEST_F(ThetaSketchTest, matchesCpuSketch) {
       -std::numeric_limits<double>::quiet_NaN()};
   const std::vector<std::optional<std::string>> strings{
       "", "a", std::nullopt, "velox", "a", "\xC3\x9F\xE2\x88\x91"};
+  const std::vector<std::optional<std::string>> longStrings{
+      std::string(8, 'a'),
+      std::string(15, 'b'),
+      std::nullopt,
+      std::string(16, 'c'),
+      std::string(33, 'd'),
+      std::string(8, 'a')};
+  const std::vector<std::optional<std::string>> emptyStrings{
+      "", "", std::nullopt, "", "", ""};
+  const std::vector<std::optional<int64_t>> sameValues{
+      7, 7, std::nullopt, 7, 7, 7};
   const std::vector<std::optional<int32_t>> dates{
       0, std::nullopt, -1, 20'000, 20'000, 1};
   const std::vector<std::optional<int64_t>> decimals{
@@ -3537,6 +3550,9 @@ TEST_F(ThetaSketchTest, matchesCpuSketch) {
       makeNullableFlatVector(decimals, DECIMAL(18, 2)),
       makeNullableFlatVector(nulls),
       makeNullableFlatVector(nullStrings),
+      makeNullableFlatVector(longStrings),
+      makeNullableFlatVector(emptyStrings),
+      makeNullableFlatVector(sameValues),
   });
   std::vector<std::string> aggregates;
   for (auto i = 0; i < data->childrenSize(); ++i) {
@@ -3554,6 +3570,9 @@ TEST_F(ThetaSketchTest, matchesCpuSketch) {
       cpuSketch(decimals),
       cpuSketch(nulls),
       cpuSketch(nullStrings),
+      cpuSketch(longStrings),
+      cpuSketch(emptyStrings),
+      cpuSketch(sameValues),
   };
 
   for (const auto* threshold : {static_cast<const char*>(nullptr), "1"}) {
@@ -3579,7 +3598,8 @@ TEST_F(ThetaSketchTest, matchesCpuSketch) {
 }
 
 // Above 4096 distinct values a sketch is in estimation mode, and the merge of
-// the sketches of two batches still gives the sketch of the CPU function.
+// the sketches of two batches still gives the sketch of the CPU function. The
+// same holds at 4096 distinct values, the most of exact mode, and at 4097.
 TEST_F(ThetaSketchTest, estimationMode) {
   auto first = makeRowVector(
       {makeFlatVector<int64_t>(10'000, [](auto row) { return row; })});
@@ -3601,6 +3621,19 @@ TEST_F(ThetaSketchTest, estimationMode) {
             {"sketch_theta(c0)"},
             steps),
         {cpuSketch(values)});
+    for (const auto size : {4'096, 4'097}) {
+      SCOPED_TRACE(size);
+      assertSketches(
+          makeAggregationPlan(
+              PlanBuilder().values({makeRowVector({makeFlatVector<int64_t>(
+                  size, [](auto row) { return row; })})}),
+              {},
+              {"sketch_theta(c0)"},
+              steps),
+          {cpuSketch(
+              std::vector<std::optional<int64_t>>(
+                  values.begin(), values.begin() + size))});
+    }
   }
 }
 
