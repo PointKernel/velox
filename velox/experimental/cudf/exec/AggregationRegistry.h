@@ -61,6 +61,12 @@ using RawInputTypeCheck = std::function<bool(const std::vector<TypePtr>&)>;
 std::unordered_map<std::string, RawInputTypeCheck>& rawInputTypeChecks(
     const StepAwareAggregationRegistry& registry);
 
+/// Returns whether 'types' bind one of 'signatures', with the coercions the
+/// arguments of a call are bound with.
+bool matchTypesAgainstSignatures(
+    const std::vector<TypePtr>& types,
+    const std::vector<exec::FunctionSignaturePtr>& signatures);
+
 /// Shared registration helpers used to populate a target physical registry.
 bool registerAggregationFunctionForStep(
     StepAwareAggregationRegistry& registry,

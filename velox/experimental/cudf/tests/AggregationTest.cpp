@@ -238,6 +238,16 @@ class AggregationTest : public OperatorTestBase {
         .copyResults(pool());
   }
 
+  // Returns whether cuDF can evaluate the aggregation node at the top of
+  // 'plan'.
+  bool canBeEvaluated(const core::PlanNodePtr& plan) {
+    auto queryCtx = core::QueryCtx::create();
+    return cudf_velox::canBeEvaluatedByCudf(
+        *std::dynamic_pointer_cast<const core::AggregationNode>(plan),
+        queryCtx.get(),
+        pool());
+  }
+
   void testGlobalCountStarZeroColumns(AggSteps steps) {
     auto data = makeRowVector({
         makeFlatVector<int64_t>({1, 2, 3, 4}),
@@ -2083,6 +2093,44 @@ TEST_F(AggregationTest, globalApproxDistinctWithNaN) {
   EXPECT_LE(cudfEstimate, 5);
 }
 
+// A merge step takes the sketch of the GPU raw step alone: the CPU function
+// serializes a different one. Raw input that the GPU raw step does not take,
+// a maximum standard error or a type cuDF does not hold, keeps every step on
+// the CPU.
+TEST_F(AggregationTest, globalApproxDistinctRawInputTypes) {
+  auto data = makeRowVector(
+      {"c0", "unknown"},
+      {
+          makeFlatVector<int64_t>(1'000, [](auto row) { return row % 300; }),
+          makeNullConstant(TypeKind::UNKNOWN, 1'000),
+      });
+  auto makePlan = [&](const std::string& aggregate) {
+    return makeAggregationPlan(
+        PlanBuilder().values({data, data}),
+        {},
+        {aggregate},
+        AggSteps::kPartialIntermediateFinal);
+  };
+
+  for (const auto* aggregate :
+       {"approx_distinct(c0, 0.01)", "approx_distinct(unknown)"}) {
+    SCOPED_TRACE(aggregate);
+    // The node of each step, from the final one down to the partial one.
+    for (auto node = makePlan(aggregate);
+         std::dynamic_pointer_cast<const core::AggregationNode>(node);
+         node = node->sources()[0]) {
+      EXPECT_FALSE(canBeEvaluated(node));
+    }
+  }
+
+  // The plan gives the result of the CPU function. Without the check, the GPU
+  // step after the CPU partial step fails on its sketch.
+  auto plan = makePlan("approx_distinct(c0, 0.01)");
+  AssertQueryBuilder(plan)
+      .config(cudf_velox::CudfConfig::kCudfAllowCpuFallback, "true")
+      .assertResults(cpuResults(plan));
+}
+
 // Test stddev_samp with kSingle step and grouped aggregation
 TEST_F(AggregationTest, stddevSampSingleGrouped) {
   // Hand-crafted data with known expected results
@@ -3472,14 +3520,6 @@ class ThetaSketchTest : public AggregationTest {
     AssertQueryBuilder(plan)
         .config(cudf_velox::CudfFromVelox::kGpuBatchSizeRows, "1")
         .assertResults(makeRowVector(columns));
-  }
-
-  bool canBeEvaluated(const core::PlanNodePtr& plan) {
-    auto queryCtx = core::QueryCtx::create();
-    return cudf_velox::canBeEvaluatedByCudf(
-        *std::dynamic_pointer_cast<const core::AggregationNode>(plan),
-        queryCtx.get(),
-        pool());
   }
 };
 

@@ -15,6 +15,11 @@
  */
 
 #include "velox/experimental/cudf/exec/AggregationRegistry.h"
+#include "velox/experimental/cudf/exec/VeloxCudfInterop.h"
+
+#include "velox/expression/SignatureBinder.h"
+
+#include <algorithm>
 
 namespace facebook::velox::cudf_velox {
 
@@ -67,6 +72,16 @@ std::unordered_map<std::string, RawInputTypeCheck>& rawInputTypeChecks(
     const StepAwareAggregationRegistry& registry) {
   return declaredFor<std::unordered_map<std::string, RawInputTypeCheck>>(
       registry);
+}
+
+bool matchTypesAgainstSignatures(
+    const std::vector<TypePtr>& types,
+    const std::vector<exec::FunctionSignaturePtr>& signatures) {
+  return std::ranges::any_of(signatures, [&](const auto& signature) {
+    std::vector<Coercion> coercions(types.size());
+    return exec::SignatureBinder(*signature, types, TypeCoercer::defaults())
+        .tryBindWithCoercions(coercions);
+  });
 }
 
 bool registerAggregationFunctionForStep(
@@ -691,6 +706,17 @@ void registerReduceOnlyAggregationFunctions(
       prefix + "approx_distinct",
       core::AggregationNode::Step::kPartial,
       approxDistinctPartialSignatures);
+
+  // A merge step takes the sketch of the raw step of this aggregator alone:
+  // the CPU function serializes a different one. Raw input that the raw step
+  // does not take therefore keeps every step on the CPU.
+  rawInputTypeChecks(registry)[prefix + "approx_distinct"] =
+      [approxDistinctPartialSignatures](
+          const std::vector<TypePtr>& rawInputTypes) {
+        return std::ranges::all_of(rawInputTypes, isTypeSupportedByCudf) &&
+            matchTypesAgainstSignatures(
+                   rawInputTypes, approxDistinctPartialSignatures);
+      };
 
   auto approxDistinctIntermediateSignatures =
       std::vector<exec::FunctionSignaturePtr>{FunctionSignatureBuilder()
