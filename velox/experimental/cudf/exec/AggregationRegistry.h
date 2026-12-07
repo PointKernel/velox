@@ -56,8 +56,8 @@ using RawInputTypeCheck = std::function<bool(const std::vector<TypePtr>&)>;
 /// name (already prefixed). 'registry' is getGroupbyAggregationRegistry() or
 /// getReduceAggregationRegistry(); any other registry fails. A function whose
 /// signatures bind more raw input types than its aggregator takes registers
-/// one, next to those signatures. The check holds at every step, so that the
-/// steps of one aggregation run all on the GPU or all on the CPU.
+/// one, next to those signatures. The check holds at every step, so that raw
+/// input types the aggregator does not take keep every step on the CPU.
 std::unordered_map<std::string, RawInputTypeCheck>& rawInputTypeChecks(
     const StepAwareAggregationRegistry& registry);
 
