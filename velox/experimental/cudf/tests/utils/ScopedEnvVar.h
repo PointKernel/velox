@@ -22,6 +22,8 @@
 
 namespace facebook::velox::cudf_velox::test_utils {
 
+/// Sets the environment variable 'key' to 'value', or unsets it if 'value' is
+/// null, and restores its earlier state on destruction.
 class ScopedEnvVar {
  public:
   ScopedEnvVar(const char* key, const char* value) : key_(key) {
