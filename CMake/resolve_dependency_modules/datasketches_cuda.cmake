@@ -37,7 +37,6 @@ FetchContent_Declare(
   URL_HASH ${VELOX_datasketches_cuda_BUILD_SHA256_CHECKSUM}
   SOURCE_SUBDIR
   no-cmake
-  UPDATE_DISCONNECTED 1
 )
 FetchContent_MakeAvailable(datasketches_cuda)
 
@@ -54,14 +53,12 @@ set(
 )
 velox_resolve_dependency_url(datasketches_cpp)
 
-# Download only: only the headers are used.
 FetchContent_Declare(
   datasketches_cpp
   URL ${VELOX_datasketches_cpp_SOURCE_URL}
   URL_HASH ${VELOX_datasketches_cpp_BUILD_SHA256_CHECKSUM}
   SOURCE_SUBDIR
   no-cmake
-  UPDATE_DISCONNECTED 1
 )
 FetchContent_MakeAvailable(datasketches_cpp)
 
@@ -73,18 +70,10 @@ find_package(
   ${LIBCUDACXX_VERSION}
   EXACT
   CONFIG
-  QUIET
+  REQUIRED
   NO_DEFAULT_PATH
   HINTS "${libcudacxx_DIR}/../cudax"
 )
-if(NOT cudax_FOUND)
-  message(
-    FATAL_ERROR
-    "The Theta sketch of the cuDF backend needs cudax of the CCCL version cuDF uses (${LIBCUDACXX_VERSION}), "
-    "and that CCCL comes without it. "
-    "Set cudax_DIR to the lib/cmake/cudax directory of that CCCL version."
-  )
-endif()
 
 add_library(datasketches_cuda INTERFACE)
 add_library(datasketches::cuda ALIAS datasketches_cuda)

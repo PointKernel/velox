@@ -47,7 +47,6 @@
 
 #include <cuda_runtime_api.h>
 
-#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>

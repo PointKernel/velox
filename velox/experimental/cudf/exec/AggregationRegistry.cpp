@@ -33,20 +33,6 @@ void appendAggregationFunctionForStep(
   registry[name][step].push_back(signature);
 }
 
-} // namespace
-
-StepAwareAggregationRegistry& getGroupbyAggregationRegistry() {
-  static StepAwareAggregationRegistry registry;
-  return registry;
-}
-
-StepAwareAggregationRegistry& getReduceAggregationRegistry() {
-  static StepAwareAggregationRegistry registry;
-  return registry;
-}
-
-namespace {
-
 // Returns what is declared of type T for 'registry', one T per registry.
 template <typename T>
 T& declaredFor(const StepAwareAggregationRegistry& registry) {
@@ -62,6 +48,16 @@ T& declaredFor(const StepAwareAggregationRegistry& registry) {
 }
 
 } // namespace
+
+StepAwareAggregationRegistry& getGroupbyAggregationRegistry() {
+  static StepAwareAggregationRegistry registry;
+  return registry;
+}
+
+StepAwareAggregationRegistry& getReduceAggregationRegistry() {
+  static StepAwareAggregationRegistry registry;
+  return registry;
+}
 
 std::unordered_set<std::string>& maskSupportedAggregations(
     const StepAwareAggregationRegistry& registry) {

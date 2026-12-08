@@ -17,8 +17,10 @@
 #include "velox/experimental/cudf/CudfNoDefaults.h"
 #include "velox/experimental/cudf/exec/ThetaSketchDevice.h"
 
+#include <cudf/column/column_device_view.cuh>
 #include <cudf/detail/offsets_iterator_factory.cuh>
 #include <cudf/detail/utilities/vector_factories.hpp>
+#include <cudf/strings/string_view.cuh>
 #include <cudf/strings/strings_column_view.hpp>
 #include <cudf/utilities/error.hpp>
 #include <cudf/utilities/span.hpp>
@@ -45,66 +47,48 @@ using MergedSketch =
 
 // Returns the bytes of one row of a strings column.
 struct RowBytes {
-  char const* chars;
-  cudf::detail::input_offsetalator offsets;
+  cudf::column_device_view strings;
 
   __device__ cuda::std::span<cuda::std::byte const> operator()(
       cudf::size_type row) const {
+    auto const bytes = strings.element<cudf::string_view>(row);
     return {
-        reinterpret_cast<cuda::std::byte const*>(chars) + offsets[row],
-        static_cast<size_t>(offsets[row + 1] - offsets[row])};
+        reinterpret_cast<cuda::std::byte const*>(bytes.data()),
+        static_cast<size_t>(bytes.size_bytes())};
   }
 };
 
-// Adds the rows of a strings column to a sketch of byte-range keys.
-template <typename Sketch>
-void updateFromStrings(
-    Sketch& sketch,
-    cudf::column_view const& input,
-    cuda::stream_ref stream) {
-  if (input.is_empty()) {
-    return;
-  }
-  cudf::strings_column_view const strings(input);
-  auto const rows = cuda::make_transform_iterator(
-      cuda::counting_iterator<cudf::size_type>{0},
-      RowBytes{
-          strings.chars_begin(stream),
-          cudf::detail::offsetalator_factory::make_input_iterator(
-              strings.offsets(), strings.offset())});
-  sketch.update(stream, rows, rows + input.size());
-}
-
-// Calls 'f' with a value of the type the CPU function hashes for a column of
-// 'type'. Returns false, without calling 'f', for a type that is not supported.
-template <typename F>
-bool dispatchHashedType(cudf::type_id type, F&& f) {
+// Calls 'function' with a value of the type the CPU function hashes for a
+// column of 'type'. Returns false, without calling 'function', for a type that
+// is not supported.
+template <typename Function>
+bool dispatchHashedType(cudf::type_id type, Function&& function) {
   switch (type) {
     case cudf::type_id::INT8:
-      f(int8_t{});
+      function(int8_t{});
       return true;
     case cudf::type_id::INT16:
-      f(int16_t{});
+      function(int16_t{});
       return true;
     case cudf::type_id::INT32:
     // A DATE is hashed as its 32-bit day count.
     case cudf::type_id::TIMESTAMP_DAYS:
-      f(int32_t{});
+      function(int32_t{});
       return true;
     case cudf::type_id::INT64:
     // A DECIMAL of up to 18 digits is hashed as its unscaled 64-bit value.
     case cudf::type_id::DECIMAL64:
-      f(int64_t{});
+      function(int64_t{});
       return true;
     case cudf::type_id::FLOAT32:
-      f(float{});
+      function(float{});
       return true;
     case cudf::type_id::FLOAT64:
-      f(double{});
+      function(double{});
       return true;
     // A string is hashed as its bytes, and an empty string is ignored.
     case cudf::type_id::STRING:
-      f(cuda::std::span<cuda::std::byte const>{});
+      function(cuda::std::span<cuda::std::byte const>{});
       return true;
     default:
       return false;
@@ -119,19 +103,21 @@ bool isThetaSketchInputSupported(cudf::type_id type) {
 
 std::vector<uint8_t> serializedThetaSketch(
     cudf::column_view const& input,
-    cuda::stream_ref stream,
-    rmm::device_async_resource_ref mr) {
-  CUDF_EXPECTS(!input.has_nulls(), "Theta sketch input must not have nulls");
+    cuda::stream_ref stream) {
   std::vector<uint8_t> serialized;
   auto const supported =
       dispatchHashedType(input.type().id(), [&]<typename T>(T) {
         datasketches::cuda::theta_sketch<T, rmm::device_async_resource_ref>
-            sketch(stream, mr);
+            sketch(stream, get_temp_mr());
         if constexpr (std::is_arithmetic_v<T>) {
           auto const* first = input.data<T>();
           sketch.update(stream, first, first + input.size());
         } else {
-          updateFromStrings(sketch, input, stream);
+          auto const strings =
+              cudf::column_device_view::create(input, stream, tempMrs());
+          auto const rows = cuda::make_transform_iterator(
+              cuda::counting_iterator<cudf::size_type>{0}, RowBytes{*strings});
+          sketch.update(stream, rows, rows + input.size());
         }
         serialized = sketch.serialize_compact(stream);
       });
@@ -144,10 +130,8 @@ std::vector<uint8_t> serializedThetaSketch(
 
 std::vector<uint8_t> mergeSerializedThetaSketches(
     cudf::column_view const& sketches,
-    cuda::stream_ref stream,
-    rmm::device_async_resource_ref mr) {
-  CUDF_EXPECTS(
-      !sketches.has_nulls(), "Serialized Theta sketches must not have nulls");
+    cuda::stream_ref stream) {
+  auto const mr = get_temp_mr();
   MergedSketch merged(stream, mr);
   if (sketches.is_empty()) {
     return merged.serialize_compact(stream);
@@ -161,8 +145,7 @@ std::vector<uint8_t> mergeSerializedThetaSketches(
           strings.offsets(), strings.offset()),
       deviceOffsets.size(),
       deviceOffsets.begin());
-  auto const offsets = cudf::detail::make_std_vector(
-      cudf::device_span<int64_t const>{deviceOffsets}, stream);
+  auto const offsets = cudf::detail::make_std_vector(deviceOffsets, stream);
   auto const bytes = cudf::detail::make_std_vector(
       cudf::device_span<uint8_t const>{
           reinterpret_cast<uint8_t const*>(strings.chars_begin(stream)) +

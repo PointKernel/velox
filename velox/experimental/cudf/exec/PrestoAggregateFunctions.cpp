@@ -36,8 +36,8 @@ bool isThetaSketchRawInputSupported(const std::vector<TypePtr>& rawInputTypes) {
       !(type->isDate() || type->isDecimal() || isPlainType(type))) {
     return false;
   }
-  return isTypeSupportedByCudf(type) &&
-      detail::isThetaSketchInputSupported(veloxToCudfDataType(type).id());
+  const auto cudfType = tryVeloxToCudfDataType(type);
+  return cudfType && detail::isThetaSketchInputSupported(cudfType->id());
 }
 
 bool isSumDataSizeForStatsRawInputSupported(
@@ -181,10 +181,8 @@ void registerPrestoAggregateFunctions(const std::string& prefix) {
     rawInputTypeChecks(getReduceAggregationRegistry())[prefix + name] =
         std::move(rawInputTypeCheck);
   };
-  // Every step returns the serialized sketch the CPU function returns.
   registerReduceOnly(
       "sketch_theta", "varbinary", isThetaSketchRawInputSupported);
-  // The merge steps sum the sizes of the partial results.
   registerReduceOnly(
       "sum_data_size_for_stats",
       "bigint",
