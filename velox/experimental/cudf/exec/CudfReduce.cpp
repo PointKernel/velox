@@ -808,8 +808,7 @@ struct ApproxDistinctAggregator : ReduceAggregator {
 };
 
 // Returns the serialized Theta sketch the CPU sketch_theta returns as both its
-// intermediate and its final result. A raw-input step sketches the non-null
-// input rows; a merge step unions the sketches in the non-null input rows.
+// intermediate and its final result.
 struct ThetaSketchAggregator : ReduceAggregator {
   ThetaSketchAggregator(
       core::AggregationNode::Step step,
@@ -817,11 +816,7 @@ struct ThetaSketchAggregator : ReduceAggregator {
       VectorPtr constant,
       const TypePtr& resultType,
       std::optional<uint32_t> maskIndex)
-      : ReduceAggregator{step, inputIndex, constant, resultType, maskIndex} {
-    VELOX_CHECK(
-        constant == nullptr,
-        "ThetaSketchAggregator does not support constant input");
-  }
+      : ReduceAggregator{step, inputIndex, constant, resultType, maskIndex} {}
 
   std::unique_ptr<cudf::column> doReduce(
       cudf::table_view const& input,
@@ -829,7 +824,7 @@ struct ThetaSketchAggregator : ReduceAggregator {
       vector_size_t /* inputRowCount */,
       cuda::stream_ref stream,
       rmm::device_async_resource_ref mr) override {
-    // The mask is set at raw input only. Masked rows become null.
+    // The mask is set at raw input only. Null-inject masked rows.
     auto const injected = cudf_velox::materializeMaskedColumn(
         input, inputIndex, maskIndex, stream, get_temp_mr());
     auto column = injected ? injected->view() : input.column(inputIndex);
@@ -841,10 +836,8 @@ struct ThetaSketchAggregator : ReduceAggregator {
     }
 
     auto const sketch = exec::isRawInput(step)
-        ? cudf_velox::detail::serializedThetaSketch(
-              column, stream, get_temp_mr())
-        : cudf_velox::detail::mergeSerializedThetaSketches(
-              column, stream, get_temp_mr());
+        ? cudf_velox::detail::serializedThetaSketch(column, stream)
+        : cudf_velox::detail::mergeSerializedThetaSketches(column, stream);
     return makeSketchColumn(
         {reinterpret_cast<cuda::std::byte const*>(sketch.data()),
          sketch.size()},
@@ -855,22 +848,11 @@ struct ThetaSketchAggregator : ReduceAggregator {
 
 // Returns the sum of the Presto serialized sizes of the non-null raw input
 // rows: for a string, its byte length plus a 4-byte length field. NULL if
-// there is no such row. The merge steps sum these sizes. The CPU
-// sum_data_size_for_stats gives the same, except that it leaves the length
-// field out for a constant-encoded input, an encoding a cuDF column does not
-// keep.
+// there is no such row. The CPU sum_data_size_for_stats gives the same,
+// except that it leaves the length field out for a constant-encoded input, an
+// encoding a cuDF column does not keep.
 struct SumDataSizeForStatsAggregator : ReduceSumAggregator {
-  SumDataSizeForStatsAggregator(
-      core::AggregationNode::Step step,
-      uint32_t inputIndex,
-      VectorPtr constant,
-      const TypePtr& resultType,
-      std::optional<uint32_t> maskIndex)
-      : ReduceSumAggregator{step, inputIndex, constant, resultType, maskIndex} {
-    VELOX_CHECK(
-        constant == nullptr,
-        "SumDataSizeForStatsAggregator does not support constant input");
-  }
+  using ReduceSumAggregator::ReduceSumAggregator;
 
   std::unique_ptr<cudf::column> doReduce(
       cudf::table_view const& input,
@@ -883,26 +865,24 @@ struct SumDataSizeForStatsAggregator : ReduceSumAggregator {
           input, outputType, inputRowCount, stream, mr);
     }
 
-    // Masked rows become null.
+    // Null-inject masked rows.
     auto const injected = cudf_velox::materializeMaskedColumn(
         input, inputIndex, maskIndex, stream, get_temp_mr());
     auto const column = injected ? injected->view() : input.column(inputIndex);
 
     int64_t const numValidRows = column.size() - column.null_count();
-    int64_t size = 0;
-    if (numValidRows > 0) {
-      auto const lengths = cudf::strings::count_bytes(
-          cudf::strings_column_view(column), stream, tempMrs());
-      auto const bytes = cudf::reduce(
-          lengths->view(),
-          *cudf::make_sum_aggregation<cudf::reduce_aggregation>(),
-          cudf::data_type{cudf::type_id::INT64},
-          stream,
-          tempMrs());
-      size = static_cast<cudf::numeric_scalar<int64_t> const&>(*bytes).value(
-                 stream) +
-          sizeof(int32_t) * numValidRows;
-    }
+    auto const lengths = cudf::strings::count_bytes(
+        cudf::strings_column_view(column), stream, tempMrs());
+    auto const bytes = cudf::reduce(
+        lengths->view(),
+        *cudf::make_sum_aggregation<cudf::reduce_aggregation>(),
+        cudf::data_type{cudf::type_id::INT64},
+        stream,
+        tempMrs());
+    int64_t const size =
+        static_cast<cudf::numeric_scalar<int64_t> const&>(*bytes).value(
+            stream) +
+        sizeof(int32_t) * numValidRows;
     return cudf::make_column_from_scalar(
         cudf::numeric_scalar<int64_t>(
             size, numValidRows > 0, stream, tempMrs()),

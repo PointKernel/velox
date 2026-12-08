@@ -18,8 +18,6 @@
 #include <cudf/column/column_view.hpp>
 #include <cudf/types.hpp>
 
-#include <rmm/resource_ref.hpp>
-
 #include <cuda/stream>
 
 #include <cstdint>
@@ -40,19 +38,17 @@ bool isThetaSketchInputSupported(cudf::type_id type);
 /**
  * Builds a Theta sketch over the rows of a null-free column and serializes it
  * as an ordered compact sketch. The bytes are those datasketches-cpp
- * serializes for the same values with the default lg_k and seed, which is
- * what Presto's sketch_theta returns. An empty column gives the empty sketch.
+ * serializes for the same values with its default parameters, which is what
+ * Presto's sketch_theta returns. An empty column gives the empty sketch.
  *
  * @param input Column without nulls of a type isThetaSketchInputSupported
  *        accepts.
  * @param stream CUDA stream of the device work.
- * @param mr Allocates the sketch's temporary device storage.
  * @return The serialized sketch.
  */
 std::vector<uint8_t> serializedThetaSketch(
     cudf::column_view const& input,
-    cuda::stream_ref stream,
-    rmm::device_async_resource_ref mr);
+    cuda::stream_ref stream);
 
 /**
  * Merges the serialized Theta sketches in the rows of a null-free STRING
@@ -60,14 +56,12 @@ std::vector<uint8_t> serializedThetaSketch(
  * column gives the empty sketch.
  *
  * @param sketches Column without nulls; each row is an ordered compact sketch
- *        serialized with the default lg_k and seed.
+ *        serialized with the default parameters of datasketches-cpp.
  * @param stream CUDA stream of the device work.
- * @param mr Allocates the sketches' temporary device storage.
  * @return The serialized union.
  */
 std::vector<uint8_t> mergeSerializedThetaSketches(
     cudf::column_view const& sketches,
-    cuda::stream_ref stream,
-    rmm::device_async_resource_ref mr);
+    cuda::stream_ref stream);
 
 } // namespace facebook::velox::cudf_velox::detail
